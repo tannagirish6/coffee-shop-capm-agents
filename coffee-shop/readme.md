@@ -75,15 +75,11 @@ Use the chat panel in the SAPUI5 app, or the plugin's own chat page <http://loca
 For the second message the agent wants to run `placeOrder`, but first it **stops and asks you** to approve or reject.
 This is *human in the loop*, from `@agent.hitl` in [srv/shop-ai.cds](srv/shop-ai.cds).
 
-**How the chat in the SAPUI5 app works** (`sendToAgent` in [controller/App.controller.js](app/shop/webapp/controller/App.controller.js)):
-every message is one A2A call: `POST /a2a/shop` with the JSON-RPC method `message/send`. The answer is a *task* with the
-state `completed` (done) or `input-required` (waiting for approval). *Approve* and *Reject* simply send the text `approve`
-or `reject` for the same task. The answer also has a `contextId`. The app sends it with the next message, so the agent
-remembers the conversation.
+How the chat in the SAPUI5 app talks to the agent: see section 4c.
 
 > **No LLM key? Then the agent uses a mock LLM.** It always answers `[Mock LLM] ...` plus a few rows from the database.
 > That shows the plumbing works, but it never orders, so you won't see the approval step.
-> To see the real agent, add an LLM key (section 4).
+> To see the real agent, add an LLM key (section 5).
 
 ### c) MCP: use the service from an AI client
 
@@ -109,7 +105,84 @@ To switch autowire off, add `"mcp": { "autowire": false }` inside `"cds"` in pac
 
 ---
 
-## 4. Which LLM does the agent use?
+## 4. How a call goes from the UI to the backend
+
+The SAPUI5 app uses two doors into the same service: OData for the tables and the *Order* button, A2A for the chat.
+
+```
+Browser (SAPUI5)                         CAP server (Node.js)
+──────────────────                       ───────────────────────────────────────────
+Tables  ── GET  /odata/v4/shop/... ───►  OData adapter ─► ShopService ─► SQLite
+Order   ── POST /odata/v4/shop/placeOrder ►  OData adapter ─► ShopService.placeOrder ─► SQLite
+Chat    ── POST /a2a/shop ────────────►  @cap-js/agents ─► LLM (Gemini)
+                                               │  the LLM picks a tool (describe / query / call)
+                                               └────► ShopService (the same code as above)
+```
+
+**To watch it yourself:** open the browser DevTools → **Network** tab, then click *Order* or send a chat message.
+You see the `$batch` and `/a2a/shop` requests with their JSON.
+
+### a) App start: how the UI finds the backend
+
+1. [index.html](app/shop/webapp/index.html) loads SAPUI5 from SAP's CDN and starts the component `coffeeshop`.
+2. [Component.js](app/shop/webapp/Component.js) reads [manifest.json](app/shop/webapp/manifest.json).
+3. In manifest.json, `dataSources.mainService.uri` is `/odata/v4/shop/`. From it, UI5 creates an **OData V4 model**:
+   the default model of the app.
+4. The first view, [view/App.view.xml](app/shop/webapp/view/App.view.xml), is shown.
+
+### b) Reading data and the *Order* button (OData)
+
+**Reading the tables needs no JavaScript:**
+
+1. `<Table items="{/Coffees}">` in the view asks the OData model for the entity set `Coffees`.
+2. The model sends the request itself. With `autoExpandSelect` it asks only for the fields the view uses, for example
+   `GET Coffees?$select=ID,name,description,price,stock`. By default UI5 puts the requests into one `POST .../$batch`.
+3. `{coffee/name}` in the orders table makes the model add `$expand=coffee($select=name)`.
+4. On the server, CAP's OData adapter turns the request into a query (CQL). There is no code for reading in
+   `ShopService`: CAP's built-in handlers read from SQLite and send JSON back. UI5 creates one row per record.
+
+**The *Order* button** (`press=".onOrder"` → `onOrder` in [App.controller.js](app/shop/webapp/controller/App.controller.js)):
+
+1. **Frontend:** reads the clicked row (`getBindingContext().getObject()`) and the number of cups.
+2. **Frontend:** `bindContext("/placeOrder(...)")` prepares the action ("(...)" means: don't call it yet), then
+   `setParameter` sets `coffee` and `quantity`.
+3. **Frontend:** `invoke()` sends `POST /odata/v4/shop/placeOrder` with `{ "coffee": 4, "quantity": 2 }`.
+4. **Backend:** the OData adapter checks the input **before your code runs**: `@mandatory` and `@assert.range` from
+   [srv/shop-service.cds](srv/shop-service.cds). 50 cups stop here with error 400.
+5. **Backend:** your handler `this.on('placeOrder')` in [srv/shop-service.js](srv/shop-service.js) runs:
+   - `SELECT.one` reads the coffee (`req.reject(404)` if it doesn't exist).
+   - It checks the stock (`req.reject(409, "Sorry, only …")` if too few cups are left).
+   - `UPDATE` lowers the stock, and `INSERT` saves the order.
+   - `return order` becomes the JSON response.
+6. **Frontend:** if it worked, `invoke()` resolves. The app shows a toast, and `onRefresh()` calls `model.refresh()`, so both
+   tables load again. If it failed, `invoke()` rejects, and `MessageBox.error(error.message)` shows the server's text.
+
+### c) The chat (A2A) and the agent
+
+`post=".onSend"` on the chat input → `sendToAgent` in [App.controller.js](app/shop/webapp/controller/App.controller.js):
+
+1. **Frontend:** `fetch("/a2a/shop")` sends one JSON-RPC request with the method `message/send` and your text.
+   From the second message on, it also sends the `contextId` of the conversation.
+2. **Backend:** the `@cap-js/agents` plugin (switched on by `@agent` in [srv/shop-ai.cds](srv/shop-ai.cds)):
+   - asks for an LLM with the event `buildModel`. Our handler in [srv/shop-service.js](srv/shop-service.js) answers with Gemini.
+   - builds the system prompt from your doc comments `/** … */`.
+   - runs the agent loop: the LLM calls tools. `describe` shows the entities and actions, `query` reads data (the same
+     CAP read as in b, but inside the server instead of over HTTP), and `call` runs an action like `placeOrder`.
+3. **Backend:** `placeOrder` has `@agent.hitl`, so the plugin **stops before the action runs**. It answers with a *task*
+   in the state `input-required`.
+4. **Frontend:** sees `input-required`, remembers the `taskId`, and shows *Approve* and *Reject*.
+5. **Frontend:** *Approve* sends the text `approve` with the same `taskId` and `contextId`.
+6. **Backend:** the agent continues and runs `placeOrder`: **the same handler as the *Order* button**, with the same checks,
+   `UPDATE` and `INSERT`. The LLM reads the result and writes the answer. The task state becomes `completed`.
+7. **Frontend:** shows the answer, and `onRefresh()` loads the tables again, so the new order appears.
+
+**The main idea:** there is only **one** piece of business logic: `placeOrder` in `shop-service.js`, plus the checks in the
+`.cds` file. The *Order* button (OData), the agent (A2A) and MCP clients are just different doors into it.
+That's why 50 cups give the same error message everywhere.
+
+---
+
+## 5. Which LLM does the agent use?
 
 Set in [package.json](package.json) under `cds.requires.llm`:
 
@@ -157,7 +230,7 @@ at Google. Try another one (when tested, `gemini-3.8-flash` needed over a minute
 
 ---
 
-## 5. What this project teaches
+## 6. What this project teaches
 
 1. **Doc comments are hints for the AI.** The text in `/** ... */` goes into the agent's system prompt, the agent card and
    the MCP `describe` tool. `//` comments don't. Since cds-compiler v6, doc comments are no longer copied from `db/`
@@ -177,7 +250,7 @@ at Google. Try another one (when tested, `gemini-3.8-flash` needed over a minute
 
 ---
 
-## 6. Next steps
+## 7. Next steps
 
 - **Give the agent its own instructions:** create `srv/AGENTS.md` (YAML header with `name`, `description`, then the
   instructions in Markdown). With an `AGENTS.md`, the plugin builds a *deep agent* (planning, more internal tools) instead of
