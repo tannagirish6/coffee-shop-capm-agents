@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coffee Shop</title>
+  <!--
+    1) Load SAPUI5 from SAP's CDN (fixed version 1.154.0, so the app doesn't change by itself).
+       resource-roots: our code has the namespace "coffeeshop" and lies in this folder ("./"),
+       so "coffeeshop.view.App" means ./view/App.view.xml
+    2) on-init ComponentSupport: starts the component named in the <div> below (Component.js)
+  -->
+  <script id="sap-ui-bootstrap"
+    src="https://ui5.sap.com/1.154.0/resources/sap-ui-core.js"
+    data-sap-ui-theme="sap_horizon"
+    data-sap-ui-compat-version="edge"
+    data-sap-ui-async="true"
+    data-sap-ui-resource-roots='{ "coffeeshop": "./" }'
+    data-sap-ui-on-init="module:sap/ui/core/ComponentSupport">
+  </script>
+</head>
+<body class="sapUiBody" id="content">
+  <div data-sap-ui-component data-name="coffeeshop" data-id="container" data-settings='{ "id": "coffeeshop" }'></div>
+</body>
+</html>

@@ -1,0 +1,40 @@
+{
+  "name": "coffee-shop",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@cap-js/agents": "^0.9.11",
+    "@cap-js/mcp": "^1.5.0",
+    "@langchain/google-genai": "^2.3.9",
+    "@sap/cds": "^10"
+  },
+  "devDependencies": {
+    "@cap-js/sqlite": "^3"
+  },
+  "scripts": {
+    "start": "cds-serve",
+    "watch": "cds watch"
+  },
+  "private": true,
+  "cds": {
+    "cdsc": {
+      "propagateDocComments": true
+    },
+    "requires": {
+      "[development]": {
+        "llm": "auto"
+      },
+      "[production]": {
+        "llm": {
+          "kind": "aicore",
+          "model": "anthropic--claude-4.6-sonnet"
+        }
+      },
+      "kinds": {
+        "mock": {
+          "impl": "@cap-js/agents/lib/models/mock"
+        }
+      }
+    }
+  }
+}

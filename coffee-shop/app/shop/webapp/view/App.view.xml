@@ -1,0 +1,105 @@
+<!--
+  The UI, written in XML. Each tag is a UI5 control (sap.m = controls for desktop and mobile).
+  Text in {curly braces} is data binding. UI5 fills it with data from a model:
+    {name}         the OData service (the default model, see manifest.json)
+    {chat>/busy}   the local model "chat" for the chat messages (created in onInit of the controller)
+-->
+<mvc:View
+  controllerName="coffeeshop.controller.App"
+  displayBlock="true"
+  xmlns="sap.m"
+  xmlns:l="sap.ui.layout"
+  xmlns:mvc="sap.ui.core.mvc">
+  <App>
+    <Page title="Coffee Shop">
+      <!-- On a wide screen the shop (left) and the chat (right) are side by side, on a small screen below each other -->
+      <l:Grid defaultSpan="XL6 L6 M12 S12">
+
+        <VBox>
+          <!-- 1) The menu. items="{/Coffees}" creates one row per coffee (GET /odata/v4/shop/Coffees) -->
+          <Table id="menu" items="{/Coffees}">
+            <headerToolbar>
+              <Toolbar>
+                <Title text="Menu" level="H2"/>
+                <ToolbarSpacer/>
+                <Label text="Cups:" labelFor="cups"/>
+                <!-- No max here on purpose: the server checks 1 to 10 (@assert.range). Try 50! -->
+                <StepInput id="cups" value="1" min="1" width="8rem"/>
+              </Toolbar>
+            </headerToolbar>
+            <columns>
+              <Column><Text text="Coffee"/></Column>
+              <Column minScreenWidth="Tablet" demandPopin="true"><Text text="Description"/></Column>
+              <Column hAlign="End"><Text text="Price"/></Column>
+              <Column hAlign="End"><Text text="Cups left"/></Column>
+              <Column hAlign="End"/>
+            </columns>
+            <items>
+              <ColumnListItem>
+                <cells>
+                  <ObjectIdentifier title="{name}"/>
+                  <Text text="{description}"/>
+                  <ObjectNumber number="{price}" unit="EUR"/>
+                  <ObjectNumber number="{stock}"/>
+                  <Button text="Order" type="Emphasized" press=".onOrder"/>
+                </cells>
+              </ColumnListItem>
+            </items>
+          </Table>
+
+          <!-- 2) The orders, newest first. {coffee/name} follows the association "coffee":
+                  the model adds $expand=coffee($select=name) for us ("autoExpandSelect" in manifest.json) -->
+          <Table id="orders" items="{ path: '/Orders', parameters: { $orderby: 'createdAt desc' } }"
+                 noDataText="No orders yet" class="sapUiMediumMarginTop">
+            <headerToolbar>
+              <Toolbar>
+                <Title text="Orders" level="H2"/>
+                <ToolbarSpacer/>
+                <Button icon="sap-icon://refresh" tooltip="Refresh" press=".onRefresh"/>
+              </Toolbar>
+            </headerToolbar>
+            <columns>
+              <Column><Text text="Time"/></Column>
+              <Column><Text text="Coffee"/></Column>
+              <Column hAlign="End"><Text text="Cups"/></Column>
+              <Column hAlign="End"><Text text="Total"/></Column>
+            </columns>
+            <items>
+              <ColumnListItem>
+                <cells>
+                  <Text text="{createdAt}"/>
+                  <Text text="{coffee/name}"/>
+                  <ObjectNumber number="{quantity}"/>
+                  <ObjectNumber number="{total}" unit="EUR"/>
+                </cells>
+              </ColumnListItem>
+            </items>
+          </Table>
+        </VBox>
+
+        <!-- 3) Chat with the AI agent. The newest message is on top. -->
+        <Panel headerText="Chat with our AI agent">
+          <FeedInput post=".onSend" showIcon="false" enabled="{= !${chat>/busy} }"
+                     placeholder="Ask about our coffees, or order one"/>
+
+          <!-- Only visible while the agent waits for your approval (@agent.hitl in srv/shop-ai.cds) -->
+          <Toolbar visible="{chat>/waitingForApproval}">
+            <Text text="The agent waits for your approval:"/>
+            <ToolbarSpacer/>
+            <Button text="Approve" type="Accept" press=".onApprove"/>
+            <Button text="Reject" type="Reject" press=".onReject"/>
+          </Toolbar>
+
+          <List items="{chat>/messages}" busy="{chat>/busy}" busyIndicatorDelay="0" noDataText="No messages yet">
+            <items>
+              <FeedListItem sender="{chat>sender}" iconInitials="{chat>initials}"
+                            text="{ path: 'chat>text', formatter: '.toHtml' }"
+                            senderActive="false" iconActive="false" maxCharacters="10000"/>
+            </items>
+          </List>
+        </Panel>
+
+      </l:Grid>
+    </Page>
+  </App>
+</mvc:View>

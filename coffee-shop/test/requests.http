@@ -1,0 +1,99 @@
+# -----------------------------------------------------------------------------
+# Requests to try. In VS Code, install the extension "REST Client",
+# start the server with `cds watch`, then click "Send Request" above a request.
+# -----------------------------------------------------------------------------
+
+@server = http://localhost:4004
+
+
+# ============================== 1. OData (no AI) ==============================
+
+### Read the coffee menu
+GET {{server}}/odata/v4/shop/Coffees
+
+### Order 2 cappuccinos (runs our code in srv/shop-service.js)
+POST {{server}}/odata/v4/shop/placeOrder
+Content-Type: application/json
+
+{ "coffee": 2, "quantity": 2 }
+
+### Wrong input: 50 cups -> error 400 from @assert.range (no code needed)
+POST {{server}}/odata/v4/shop/placeOrder
+Content-Type: application/json
+
+{ "coffee": 2, "quantity": 50 }
+
+### All orders, with the name of the coffee
+GET {{server}}/odata/v4/shop/Orders?$expand=coffee($select=name)
+
+
+# ============================== 2. MCP server ==============================
+# This is what AI clients like Claude Code or MCP Inspector send.
+# MCP uses JSON-RPC: every request has a "method" and "params".
+
+### Which tools does the MCP server offer? (describe, query, call)
+POST {{server}}/mcp/shop
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }
+
+### Tool "describe": what data and actions exist? (shows your doc comments)
+POST {{server}}/mcp/shop
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+  "params": { "name": "describe", "arguments": { "entities": ["Coffees"], "actions": ["placeOrder"] } } }
+
+### Tool "query": read data with CQL
+POST {{server}}/mcp/shop
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+  "params": { "name": "query", "arguments": { "cql": "SELECT name, price, stock FROM Coffees WHERE stock < 10" } } }
+
+### Tool "call": run the action placeOrder
+POST {{server}}/mcp/shop
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+  "params": { "name": "call", "arguments": { "action": "placeOrder", "parameters": { "coffee": 1, "quantity": 1 } } } }
+
+
+# ============================== 3. AI agent (A2A) ==============================
+# The agent talks the A2A protocol (Agent-to-Agent), also JSON-RPC.
+# Easier for humans: the chat UI at http://localhost:4004/a2a/shop/preview/
+
+### The agent card: name, description and skills of the agent
+GET {{server}}/a2a/shop/.well-known/agent-card.json
+
+### Ask the agent a question
+POST {{server}}/a2a/shop
+Content-Type: application/json
+
+{ "jsonrpc": "2.0", "id": 1, "method": "message/send",
+  "params": { "message": { "kind": "message", "role": "user", "messageId": "msg-1",
+    "parts": [ { "kind": "text", "text": "What coffees do you have?" } ] } } }
+
+### Ask the agent to order. It pauses with state "input-required" (human in the loop).
+# (Needs a real LLM: the mock LLM never orders. See readme.md)
+# @name order
+POST {{server}}/a2a/shop
+Content-Type: application/json
+
+{ "jsonrpc": "2.0", "id": 2, "method": "message/send",
+  "params": { "message": { "kind": "message", "role": "user", "messageId": "msg-2",
+    "parts": [ { "kind": "text", "text": "Please order 2 Flat Whites" } ] } } }
+
+### Approve the order from the request above (same task). Send any other text to reject it.
+POST {{server}}/a2a/shop
+Content-Type: application/json
+
+{ "jsonrpc": "2.0", "id": 3, "method": "message/send",
+  "params": { "message": { "kind": "message", "role": "user", "messageId": "msg-3",
+    "taskId": "{{order.response.body.result.id}}",
+    "contextId": "{{order.response.body.result.contextId}}",
+    "parts": [ { "kind": "text", "text": "approve" } ] } } }
